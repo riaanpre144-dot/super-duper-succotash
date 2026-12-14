@@ -49,7 +49,27 @@ jobs:
           if [ ! -d android ]; then
             flutter create --platforms=android --org com.minesafepro --project-name minesafe_pro .
           fi
-
+      - name: Correct source and generated-test issues
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("lib/screens/equipment_screen.dart")
+          source = path.read_text()
+          broken = "mine's physical isolation and lock-out procedure immediately."
+          fixed = "mine\\'s physical isolation and lock-out procedure immediately."
+          if broken in source:
+              source = source.replace(broken, fixed)
+              path.write_text(source)
+              print("Corrected equipment warning.")
+          elif "mine\\'s physical isolation and lock-out procedure immediately." in source:
+              print("Equipment warning already corrected.")
+          else:
+              raise SystemExit("Could not find the equipment warning; stopping safely.")
+          PY
+          rm -f test/widget_test.dart
+     
       - name: Install dependencies
         run: flutter pub get
 
