@@ -1,1 +1,71 @@
 
+
+name: MineSafe Pro Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Extract MineSafe Pro source
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_FILE="$(find . -maxdepth 1 -type f -iname 'minesafe_pro_github_ready_v1_0_4*.zip' -print -quit)"
+          if [ -z "$ZIP_FILE" ]; then
+            echo "MineSafe Pro ZIP file not found in repository root."
+            exit 1
+          fi
+          mkdir -p /tmp/minesafe-source
+          unzip -q "$ZIP_FILE" -d /tmp/minesafe-source
+          tar -C /tmp/minesafe-source --exclude='./.github' -cf - . | tar -xf - -C .
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.3'
+          channel: stable
+          cache: true
+
+      - name: Create Android platform files
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --org com.minesafepro --project-name minesafe_pro .
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyse Flutter project
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build Android APK
+        run: flutter build apk --debug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: minesafe-pro-android-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
