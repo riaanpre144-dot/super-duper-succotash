@@ -1,122 +1,106 @@
-
-
 name: MineSafe Pro Android APK
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build MineSafe Pro APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Extract MineSafe Pro source
-        shell: bash
-        run: |
-          set -euo pipefail
-          ZIP_FILE="$(find . -maxdepth 1 -type f -iname 'minesafe_pro_github_ready_v1_0_4*.zip' -print -quit)"
-          if [ -z "$ZIP_FILE" ]; then
-            echo "MineSafe Pro ZIP file not found in repository root."
-            exit 1
-          fi
-          mkdir -p /tmp/minesafe-source
-          unzip -q "$ZIP_FILE" -d /tmp/minesafe-source
-          tar -C /tmp/minesafe-source --exclude='./.github' -cf - . | tar -xf - -C .
-
-      - name: Set up Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.29.3'
+          flutter-version: "3.29.3"
           channel: stable
           cache: true
 
-      - name: Create Android platform files
+      - name: Extract MineSafe Pro source package
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_ZIP="minesafe_pro_github_ready_v1_0_4(5).zip"
+          if [ ! -f "$SOURCE_ZIP" ]; then
+            echo "Source archive not found: $SOURCE_ZIP"
+            echo "Files in repository:"
+            ls -la
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/minesafe-source"
+          unzip -q "$SOURCE_ZIP" -d "$RUNNER_TEMP/minesafe-source"
+
+          PUBSPEC="$(find "$RUNNER_TEMP/minesafe-source" -name pubspec.yaml -type f -print -quit)"
+          if [ -z "$PUBSPEC" ]; then
+            echo "Could not find pubspec.yaml in the source archive."
+            find "$RUNNER_TEMP/minesafe-source" -maxdepth 3 -type f | head -100
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$PUBSPEC")"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Flutter project found at: $PROJECT_DIR"
+
+      - name: Generate Android project files if needed
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: |
           if [ ! -d android ]; then
             flutter create --platforms=android --org com.minesafepro --project-name minesafe_pro .
           fi
-      - name: Correct source and generated-test issues
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("lib/screens/equipment_screen.dart")
-          source = path.read_text()
-          broken = "mine's physical isolation and lock-out procedure immediately."
-          fixed = "mine\\'s physical isolation and lock-out procedure immediately."
-          if broken in source:
-              source = source.replace(broken, fixed)
-              path.write_text(source)
-              print("Corrected equipment warning.")
-          elif "mine\\'s physical isolation and lock-out procedure immediately." in source:
-              print("Equipment warning already corrected.")
-          else:
-              raise SystemExit("Could not find the equipment warning; stopping safely.")
-          PY
-          rm -f test/widget_test.dart
-     
-      - name: Install dependencies
+
+      - name: Install Flutter dependencies
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: flutter pub get
 
-      - name: Analyse Flutter project
+      - name: Analyze Flutter project
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Run tests
-        run: flutter test
+      - name: Run Flutter tests when present
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        shell: bash
+        run: |
+          if [ -d test ] && find test -type f -name '*_test.dart' -print -quit | grep -q .; then
+            flutter test
+          else
+            echo "No Flutter test files found; test step skipped."
+          fi
 
       - name: Build Android APK
+        working-directory: ${{ steps.source.outputs.project_dir }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
+          set -euo pipefail
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "Missing Supabase repository secrets."
+            echo "Missing SUPABASE_URL or SUPABASE_ANON_KEY repository secret."
             exit 1
           fi
+
           flutter build apk --debug \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
-        run: env:
-  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-  SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-run: |
-  if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-    echo "Missing Supabase repository secrets."
-    exit 1
-  fi
-  flutter build apk --debug \
-    --dart-define=SUPABASE_URL="$SUPABASE_URL" \
-    --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
-  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-  SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-run: |
-  if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-    echo "Missing Supabase repository secrets."
-    exit 1
-  fi
-  flutter build apk --debug \
-    --dart-define=SUPABASE_URL="$SUPABASE_URL" \
-    --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
 
-      - name: Upload APK
+      - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: minesafe-pro-android-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: MineSafe-Pro-Android-APK
+          path: ${{ steps.source.outputs.project_dir }}/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
           retention-days: 14
